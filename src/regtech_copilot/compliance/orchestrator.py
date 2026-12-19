@@ -124,15 +124,21 @@ class ComplianceOrchestrator:
             for item in responses
         ]
 
-        query = f"{requirement.title}. {requirement.description}. " + " ".join(
+        base_query = f"{requirement.title}. {requirement.description}"
+
+        response_context = " ".join(
             f"{item.question} {item.answer}" for item in responses
         )
+        evidence_query = f"{base_query}. {response_context}"
 
-        legal_references = await self.legal_reference_tool.search(
-            query=query,
-            legal_reference=requirement.legal_reference,
-            top_k=legal_top_k,
-        )
+        legal_references = previous_assessment.legal_references
+
+        if not legal_references:
+            legal_references = await self.legal_reference_tool.search(
+                query=base_query,
+                legal_reference=requirement.legal_reference,
+                top_k=legal_top_k,
+            )
 
         if not legal_references:
             raise ValueError(
@@ -140,7 +146,7 @@ class ComplianceOrchestrator:
             )
 
         new_evidence = await self.evidence_search_tool.search(
-            query=query,
+            query=evidence_query,
             document_ids=document_ids,
             top_k=evidence_top_k,
         )

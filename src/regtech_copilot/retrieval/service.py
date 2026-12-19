@@ -71,6 +71,7 @@ class RetrievalService:
         query: str,
         top_k: int | None = None,
         document_ids: list[UUID] | None = None,
+        expand_article_context: bool = True,
     ) -> list[RetrievalResult]:
         """Retrieve and fuse semantic and lexical search results."""
 
@@ -192,6 +193,9 @@ class RetrievalService:
             )
 
         ranked_results = ranked_results[:result_limit]
+
+        if not expand_article_context:
+            return ranked_results
 
         # Expand retrieved articles with their neighboring chunks.
         article_keys: list[tuple[UUID, str]] = []

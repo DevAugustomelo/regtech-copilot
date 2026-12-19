@@ -1,5 +1,6 @@
 """NVIDIA NIM LLM provider implementation."""
 
+import json
 from typing import Any
 
 import httpx
@@ -7,6 +8,7 @@ import httpx
 from regtech_copilot.llm.base import (
     GenerationOptions,
     LLMResponse,
+    ToolCall,
 )
 
 
@@ -63,47 +65,26 @@ class NvidiaClient:
             },
         )
 
-    async def generate(
+    def _build_messages(
         self,
         prompt: str,
-        *,
-        options: GenerationOptions,
-        system_prompt: str | None = None,
-    ) -> LLMResponse:
-        """Generate a response using the NVIDIA NIM chat API."""
-
+        system_prompt: str | None,
+    ) -> list[dict[str, str]]:
         if not prompt.strip():
             raise ValueError("Prompt cannot be empty.")
 
         messages: list[dict[str, str]] = []
 
         if system_prompt is not None:
-            messages.append(
-                {
-                    "role": "system",
-                    "content": system_prompt,
-                }
-            )
+            messages.append({"role": "system", "content": system_prompt})
 
-        messages.append(
-            {
-                "role": "user",
-                "content": prompt,
-            }
-        )
+        messages.append({"role": "user", "content": prompt})
+        return messages
 
-        payload = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": options.temperature,
-            "top_p": options.top_p,
-            "max_tokens": options.max_tokens,
-            "chat_template_kwargs": {
-                "enable_thinking": False,
-            },
-            "stream": False,
-        }
-
+    async def _post_completion(
+        self,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
         try:
             response = await self._http_client.post(
                 f"{self.base_url}/chat/completions",
@@ -132,10 +113,64 @@ class NvidiaClient:
 
         try:
             data: Any = response.json()
+        except ValueError as exc:
+            raise NvidiaResponseError(
+                "NVIDIA returned an invalid JSON response."
+            ) from exc
 
-            if not isinstance(data, dict):
-                raise ValueError("Response must be a JSON object.")
+        if not isinstance(data, dict):
+            raise NvidiaResponseError(
+                "NVIDIA returned an invalid response."
+            )
 
+        return data
+
+    def _parse_usage(
+        self,
+        data: dict[str, Any],
+    ) -> tuple[int | None, int | None, str]:
+        usage = data.get("usage", {})
+
+        if not isinstance(usage, dict):
+            raise NvidiaResponseError("Invalid token usage information.")
+
+        input_tokens = usage.get("prompt_tokens")
+        output_tokens = usage.get("completion_tokens")
+        response_model = data.get("model", self.model)
+
+        if input_tokens is not None and type(input_tokens) is not int:
+            raise NvidiaResponseError("Invalid input token count.")
+
+        if output_tokens is not None and type(output_tokens) is not int:
+            raise NvidiaResponseError("Invalid output token count.")
+
+        if not isinstance(response_model, str):
+            raise NvidiaResponseError("Invalid model information.")
+
+        return input_tokens, output_tokens, response_model
+
+    async def generate(
+        self,
+        prompt: str,
+        *,
+        options: GenerationOptions,
+        system_prompt: str | None = None,
+    ) -> LLMResponse:
+        """Generate a response using the NVIDIA NIM chat API."""
+
+        payload = {
+            "model": self.model,
+            "messages": self._build_messages(prompt, system_prompt),
+            "temperature": options.temperature,
+            "top_p": options.top_p,
+            "max_tokens": options.max_tokens,
+            "chat_template_kwargs": {"enable_thinking": False},
+            "stream": False,
+        }
+
+        data = await self._post_completion(payload)
+
+        try:
             choices = data.get("choices")
 
             if not isinstance(choices, list) or not choices:
@@ -151,45 +186,29 @@ class NvidiaClient:
             if not isinstance(message, dict):
                 raise ValueError("Response does not contain a valid message.")
 
-            content = message.get("content")
             finish_reason = first_choice.get("finish_reason")
+
             if finish_reason == "length":
                 raise NvidiaResponseError(
                     "NVIDIA reached the token limit before completing "
                     "the response. Increase max_tokens or simplify the prompt."
                 )
 
+            content = message.get("content")
+
             if not isinstance(content, str) or not content.strip():
-                if finish_reason == "length":
-                    raise NvidiaResponseError(
-                        "NVIDIA reached the token limit before producing "
-                        "a final text response. Increase max_tokens or "
-                        "adjust reasoning_budget."
-                    )
+                raise ValueError(
+                    "Response message does not contain valid content."
+                )
 
-                raise ValueError("Response message does not contain valid content.")
-
-            usage = data.get("usage", {})
-
-            if not isinstance(usage, dict):
-                raise ValueError("Invalid token usage information.")
-
-            input_tokens = usage.get("prompt_tokens")
-            output_tokens = usage.get("completion_tokens")
-
-            if input_tokens is not None and type(input_tokens) is not int:
-                raise ValueError("Invalid input token count.")
-
-            if output_tokens is not None and type(output_tokens) is not int:
-                raise ValueError("Invalid output token count.")
-
-            response_model = data.get("model", self.model)
-
-            if not isinstance(response_model, str):
-                raise ValueError("Invalid model information.")
+            input_tokens, output_tokens, response_model = self._parse_usage(
+                data
+            )
 
         except (ValueError, TypeError) as exc:
-            raise NvidiaResponseError("NVIDIA returned an invalid response.") from exc
+            raise NvidiaResponseError(
+                "NVIDIA returned an invalid response."
+            ) from exc
 
         return LLMResponse(
             content=content,
@@ -197,6 +216,137 @@ class NvidiaClient:
             model=response_model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+        )
+
+    async def generate_with_tools(
+        self,
+        prompt: str,
+        *,
+        tools: list[dict[str, Any]],
+        options: GenerationOptions,
+        system_prompt: str | None = None,
+        tool_choice: str = "auto",
+    ) -> LLMResponse:
+        """Generate a response that may request one or more tool calls."""
+
+        if not tools:
+            raise ValueError("At least one tool must be provided.")
+
+        if tool_choice not in {"auto", "none", "required"}:
+            raise ValueError("Invalid tool_choice value.")
+
+        payload = {
+            "model": self.model,
+            "messages": self._build_messages(prompt, system_prompt),
+            "temperature": options.temperature,
+            "top_p": options.top_p,
+            "max_tokens": options.max_tokens,
+            "chat_template_kwargs": {"enable_thinking": False},
+            "tools": tools,
+            "tool_choice": tool_choice,
+            "stream": False,
+        }
+
+        data = await self._post_completion(payload)
+
+        try:
+            choices = data.get("choices")
+
+            if not isinstance(choices, list) or not choices:
+                raise ValueError("Response does not contain valid choices.")
+
+            first_choice = choices[0]
+
+            if not isinstance(first_choice, dict):
+                raise ValueError("Invalid response choice.")
+
+            message = first_choice.get("message")
+
+            if not isinstance(message, dict):
+                raise ValueError("Response does not contain a valid message.")
+
+            finish_reason = first_choice.get("finish_reason")
+
+            if finish_reason == "length":
+                raise NvidiaResponseError(
+                    "NVIDIA reached the token limit before completing "
+                    "the response."
+                )
+
+            content = message.get("content")
+            if content is None:
+                content = ""
+
+            if not isinstance(content, str):
+                raise ValueError("Invalid response content.")
+
+            raw_tool_calls = message.get("tool_calls", [])
+
+            if not isinstance(raw_tool_calls, list):
+                raise ValueError("Invalid tool_calls structure.")
+
+            tool_calls: list[ToolCall] = []
+
+            for raw_call in raw_tool_calls:
+                if not isinstance(raw_call, dict):
+                    raise ValueError("Invalid tool call.")
+
+                call_id = raw_call.get("id")
+                function = raw_call.get("function")
+
+                if not isinstance(call_id, str) or not call_id:
+                    raise ValueError("Tool call does not contain a valid ID.")
+
+                if not isinstance(function, dict):
+                    raise ValueError("Tool call does not contain a function.")
+
+                name = function.get("name")
+                raw_arguments = function.get("arguments")
+
+                if not isinstance(name, str) or not name:
+                    raise ValueError("Tool call does not contain a valid name.")
+
+                if isinstance(raw_arguments, str):
+                    arguments = json.loads(raw_arguments)
+                elif isinstance(raw_arguments, dict):
+                    arguments = raw_arguments
+                else:
+                    raise ValueError("Invalid tool call arguments.")
+
+                if not isinstance(arguments, dict):
+                    raise ValueError("Tool arguments must be a JSON object.")
+
+                tool_calls.append(
+                    ToolCall(
+                        id=call_id,
+                        name=name,
+                        arguments=arguments,
+                    )
+                )
+
+            if finish_reason == "tool_calls" and not tool_calls:
+                raise ValueError(
+                    "NVIDIA indicated tool calls but returned none."
+                )
+
+            input_tokens, output_tokens, response_model = self._parse_usage(
+                data
+            )
+
+        except NvidiaResponseError:
+            raise
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise NvidiaResponseError(
+                "NVIDIA returned an invalid tool response."
+            ) from exc
+
+        return LLMResponse(
+            content=content,
+            provider="nvidia",
+            model=response_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            tool_calls=tuple(tool_calls),
         )
 
     async def aclose(self) -> None:

@@ -39,6 +39,7 @@ class EvidenceSearchTool:
             query=query,
             top_k=top_k,
             document_ids=document_ids,
+            expand_article_context=False,
         )
 
         documents: dict[UUID, str] = {}

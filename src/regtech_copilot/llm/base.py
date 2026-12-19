@@ -1,7 +1,7 @@
 """Shared interface and data models for LLM providers."""
 
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,6 +14,15 @@ class GenerationOptions:
 
 
 @dataclass(frozen=True, slots=True)
+class ToolCall:
+    """A tool invocation requested by an LLM."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
 class LLMResponse:
     """Normalized response returned by an LLM provider."""
 
@@ -22,6 +31,7 @@ class LLMResponse:
     model: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    tool_calls: tuple[ToolCall, ...] = field(default_factory=tuple)
 
 
 class LLMProvider(Protocol):
