@@ -94,11 +94,13 @@ async def test_retrieve_returns_relevant_chunks(
     vector_store.search.assert_called_once_with(
         [0.1, 0.2, 0.3],
         15,
+        None,
     )
 
     lexical_store.search.assert_called_once_with(
         "What are the data protection rules?",
         15,
+        None,
     )
 
     assert len(results) == 1
@@ -119,6 +121,7 @@ async def test_retrieve_uses_custom_top_k(
     vector_store.search.assert_called_once_with(
         [0.1, 0.2, 0.3],
         9,
+        None,
     )
 
 

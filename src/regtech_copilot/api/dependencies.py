@@ -4,6 +4,7 @@ from typing import Annotated, cast
 
 from fastapi import Depends, Request
 
+from regtech_copilot.compliance.orchestrator import ComplianceOrchestrator
 from regtech_copilot.generation.service import GenerationService
 from regtech_copilot.ingestion.service import IngestionService
 
@@ -34,4 +35,21 @@ IngestionServiceDependency = Annotated[
 GenerationServiceDependency = Annotated[
     GenerationService,
     Depends(get_generation_service),
+]
+
+
+def get_compliance_orchestrator(
+    request: Request,
+) -> ComplianceOrchestrator:
+    """Retrieve the shared compliance orchestrator."""
+
+    return cast(
+        ComplianceOrchestrator,
+        request.app.state.compliance_orchestrator,
+    )
+
+
+ComplianceOrchestratorDependency = Annotated[
+    ComplianceOrchestrator,
+    Depends(get_compliance_orchestrator),
 ]

@@ -121,7 +121,6 @@ class QueryExpander:
 
         return f"{query} {' '.join(additions)}"
 
-
     def expand_variants(self, query: str) -> list[str]:
         """Return focused expansions when multiple concepts are detected."""
 

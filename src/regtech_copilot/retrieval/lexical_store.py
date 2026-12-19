@@ -40,8 +40,9 @@ class LexicalStore(Protocol):
         self,
         query: str,
         top_k: int = 5,
+        document_ids: list[UUID] | None = None,
     ) -> list[LexicalSearchResult]:
-        """Retrieve chunks ranked by BM25."""
+        """Retrieve chunks ranked by BM25, optionally restricted to documents."""
         ...
 
     def delete(self, document_id: UUID) -> None:
@@ -229,8 +230,9 @@ class SQLiteLexicalStore:
         self,
         query: str,
         top_k: int = 5,
+        document_ids: list[UUID] | None = None,
     ) -> list[LexicalSearchResult]:
-        """Retrieve chunks ranked by BM25."""
+        """Retrieve chunks ranked by BM25, optionally restricted to documents."""
 
         if not query.strip():
             raise ValueError("Query cannot be empty.")
@@ -238,15 +240,28 @@ class SQLiteLexicalStore:
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero.")
 
+        if document_ids is not None and not document_ids:
+            return []
+
         match_query = self._build_match_query(query)
 
         if not match_query:
             return []
 
+        where_clause = "chunks_fts MATCH ?"
+        parameters: list[str | int] = [match_query]
+
+        if document_ids is not None:
+            placeholders = ", ".join("?" for _ in document_ids)
+            where_clause += f" AND document_id IN ({placeholders})"
+            parameters.extend(str(item) for item in document_ids)
+
+        parameters.append(top_k)
+
         try:
             with self._connect() as connection:
                 rows = connection.execute(
-                    """
+                    f"""
                     SELECT
                         chunk_id,
                         document_id,
@@ -256,11 +271,11 @@ class SQLiteLexicalStore:
                         metadata,
                         bm25(chunks_fts) AS score
                     FROM chunks_fts
-                    WHERE chunks_fts MATCH ?
+                    WHERE {where_clause}
                     ORDER BY score ASC
                     LIMIT ?
                     """,
-                    (match_query, top_k),
+                    parameters,
                 ).fetchall()
         except sqlite3.Error as exc:
             raise LexicalStoreError(f"Failed to search lexical index: {exc}") from exc

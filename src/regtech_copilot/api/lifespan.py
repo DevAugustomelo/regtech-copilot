@@ -9,6 +9,10 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from regtech_copilot.compliance.assessment_engine import AssessmentEngine
+from regtech_copilot.compliance.evidence_search import EvidenceSearchTool
+from regtech_copilot.compliance.legal_reference import LegalReferenceTool
+from regtech_copilot.compliance.orchestrator import ComplianceOrchestrator
 from regtech_copilot.core.config import get_settings
 from regtech_copilot.documents.catalog import DocumentCatalog
 from regtech_copilot.embeddings.factory import EmbeddingFactory
@@ -157,6 +161,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ),
         )
 
+        legal_reference_tool = LegalReferenceTool(
+            retrieval_service=retrieval_service,
+            document_catalog=document_catalog,
+        )
+
+        evidence_search_tool = EvidenceSearchTool(
+            retrieval_service=retrieval_service,
+            document_catalog=document_catalog,
+        )
+
+        assessment_engine = AssessmentEngine(
+            llm_provider=llm_provider,
+            generation_options=GenerationOptions(
+                temperature=settings.llm_temperature,
+                top_p=settings.llm_top_p,
+                max_tokens=settings.llm_max_tokens,
+            ),
+        )
+
+        compliance_orchestrator = ComplianceOrchestrator(
+            legal_reference_tool=legal_reference_tool,
+            evidence_search_tool=evidence_search_tool,
+            assessment_engine=assessment_engine,
+        )
+
         app.state.settings = settings
         app.state.llm_provider = llm_provider
         app.state.embedding_provider = embedding_provider
@@ -168,5 +197,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.ingestion_service = ingestion_service
         app.state.retrieval_service = retrieval_service
         app.state.generation_service = generation_service
+        app.state.compliance_orchestrator = compliance_orchestrator
 
         yield
