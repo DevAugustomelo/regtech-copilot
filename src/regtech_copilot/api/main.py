@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 
 from regtech_copilot.api.lifespan import lifespan
+from regtech_copilot.api.routes.agent import router as agent_router
 from regtech_copilot.api.routes.compliance import (
     router as compliance_router,
 )
@@ -28,6 +29,7 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(documents_router)
     app.include_router(compliance_router)
+    app.include_router(agent_router)
 
     return app
 

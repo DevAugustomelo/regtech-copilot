@@ -69,11 +69,11 @@ class NvidiaClient:
         self,
         prompt: str,
         system_prompt: str | None,
-    ) -> list[dict[str, str]]:
+    ) -> list[dict[str, Any]]:
         if not prompt.strip():
             raise ValueError("Prompt cannot be empty.")
 
-        messages: list[dict[str, str]] = []
+        messages: list[dict[str, Any]] = []
 
         if system_prompt is not None:
             messages.append({"role": "system", "content": system_prompt})
@@ -119,9 +119,7 @@ class NvidiaClient:
             ) from exc
 
         if not isinstance(data, dict):
-            raise NvidiaResponseError(
-                "NVIDIA returned an invalid response."
-            )
+            raise NvidiaResponseError("NVIDIA returned an invalid response.")
 
         return data
 
@@ -197,18 +195,12 @@ class NvidiaClient:
             content = message.get("content")
 
             if not isinstance(content, str) or not content.strip():
-                raise ValueError(
-                    "Response message does not contain valid content."
-                )
+                raise ValueError("Response message does not contain valid content.")
 
-            input_tokens, output_tokens, response_model = self._parse_usage(
-                data
-            )
+            input_tokens, output_tokens, response_model = self._parse_usage(data)
 
         except (ValueError, TypeError) as exc:
-            raise NvidiaResponseError(
-                "NVIDIA returned an invalid response."
-            ) from exc
+            raise NvidiaResponseError("NVIDIA returned an invalid response.") from exc
 
         return LLMResponse(
             content=content,
@@ -226,6 +218,7 @@ class NvidiaClient:
         options: GenerationOptions,
         system_prompt: str | None = None,
         tool_choice: str = "auto",
+        messages: list[dict[str, Any]] | None = None,
     ) -> LLMResponse:
         """Generate a response that may request one or more tool calls."""
 
@@ -235,9 +228,14 @@ class NvidiaClient:
         if tool_choice not in {"auto", "none", "required"}:
             raise ValueError("Invalid tool_choice value.")
 
+        if messages is not None and not messages:
+            raise ValueError("Messages cannot be empty.")
+
         payload = {
             "model": self.model,
-            "messages": self._build_messages(prompt, system_prompt),
+            "messages": messages
+            if messages is not None
+            else self._build_messages(prompt, system_prompt),
             "temperature": options.temperature,
             "top_p": options.top_p,
             "max_tokens": options.max_tokens,
@@ -269,8 +267,7 @@ class NvidiaClient:
 
             if finish_reason == "length":
                 raise NvidiaResponseError(
-                    "NVIDIA reached the token limit before completing "
-                    "the response."
+                    "NVIDIA reached the token limit before completing the response."
                 )
 
             content = message.get("content")
@@ -325,13 +322,9 @@ class NvidiaClient:
                 )
 
             if finish_reason == "tool_calls" and not tool_calls:
-                raise ValueError(
-                    "NVIDIA indicated tool calls but returned none."
-                )
+                raise ValueError("NVIDIA indicated tool calls but returned none.")
 
-            input_tokens, output_tokens, response_model = self._parse_usage(
-                data
-            )
+            input_tokens, output_tokens, response_model = self._parse_usage(data)
 
         except NvidiaResponseError:
             raise

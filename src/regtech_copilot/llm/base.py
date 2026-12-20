@@ -1,7 +1,7 @@
 """Shared interface and data models for LLM providers."""
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,4 +49,22 @@ class LLMProvider(Protocol):
 
     async def aclose(self) -> None:
         """Close resources owned by the provider."""
+        ...
+
+
+@runtime_checkable
+class ToolCallingProvider(LLMProvider, Protocol):
+    """Contract for LLM providers that support tool calling."""
+
+    async def generate_with_tools(
+        self,
+        prompt: str,
+        *,
+        tools: list[dict[str, Any]],
+        options: GenerationOptions,
+        system_prompt: str | None = None,
+        tool_choice: str = "auto",
+        messages: list[dict[str, Any]] | None = None,
+    ) -> LLMResponse:
+        """Generate a response that may request tool calls."""
         ...

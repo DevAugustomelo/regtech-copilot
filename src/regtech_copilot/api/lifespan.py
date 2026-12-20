@@ -9,6 +9,13 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from regtech_copilot.agent.assessment_store import AssessmentStore
+from regtech_copilot.agent.orchestrator import AgentOrchestrator
+from regtech_copilot.agent.provider import (
+    ToolCallingNotSupportedError,
+    require_tool_calling_provider,
+)
+from regtech_copilot.agent.tool_registry import create_tool_registry
 from regtech_copilot.compliance.assessment_engine import AssessmentEngine
 from regtech_copilot.compliance.evidence_search import EvidenceSearchTool
 from regtech_copilot.compliance.legal_reference import LegalReferenceTool
@@ -186,6 +193,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             assessment_engine=assessment_engine,
         )
 
+        assessment_store = AssessmentStore()
+
+        agent_orchestrator = None
+
+        try:
+            tool_calling_provider = require_tool_calling_provider(llm_provider)
+
+            tool_registry = create_tool_registry(
+                compliance_orchestrator=compliance_orchestrator,
+                document_catalog=document_catalog,
+                assessment_store=assessment_store,
+            )
+
+            agent_orchestrator = AgentOrchestrator(
+                provider=tool_calling_provider,
+                tool_registry=tool_registry,
+                options=GenerationOptions(
+                    temperature=settings.llm_temperature,
+                    top_p=settings.llm_top_p,
+                    max_tokens=settings.llm_max_tokens,
+                ),
+            )
+
+        except ToolCallingNotSupportedError:
+            agent_orchestrator = None
+
         app.state.settings = settings
         app.state.llm_provider = llm_provider
         app.state.embedding_provider = embedding_provider
@@ -198,5 +231,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.retrieval_service = retrieval_service
         app.state.generation_service = generation_service
         app.state.compliance_orchestrator = compliance_orchestrator
+        app.state.assessment_store = assessment_store
+        app.state.agent_orchestrator = agent_orchestrator
 
         yield
