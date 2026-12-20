@@ -112,11 +112,14 @@ def render_upload_page(client: APIClient) -> None:
             ),
         )
 
-        if st.button(
-            "Enviar e processar documento",
-            type="primary",
-            disabled=uploaded_file.size == 0 or selected_category is None,
-        ) and selected_category is not None:
+        if (
+            st.button(
+                "Enviar e processar documento",
+                type="primary",
+                disabled=uploaded_file.size == 0 or selected_category is None,
+            )
+            and selected_category is not None
+        ):
             try:
                 with st.spinner(
                     "Processando documento... Isso pode levar alguns minutos."
@@ -138,9 +141,7 @@ def render_upload_page(client: APIClient) -> None:
                 )
 
                 st.write(f"**Documento:** {result['filename']}")
-                st.write(
-                    f"**Categoria:** {CATEGORY_LABELS[selected_category]}"
-                )
+                st.write(f"**Categoria:** {CATEGORY_LABELS[selected_category]}")
                 st.write(f"**ID:** `{result['document_id']}`")
                 st.write(f"**Modelo de embedding:** `{result['embedding_model']}`")
 
@@ -210,14 +211,17 @@ def render_upload_page(client: APIClient) -> None:
                     key=f"category_{document_id}",
                 )
 
-                if st.button(
-                    "Salvar categoria",
-                    key=f"save_category_{document_id}",
-                    disabled=(
-                        selected_document_category is None
-                        or selected_document_category == current_category
-                    ),
-                ) and selected_document_category is not None:
+                if (
+                    st.button(
+                        "Salvar categoria",
+                        key=f"save_category_{document_id}",
+                        disabled=(
+                            selected_document_category is None
+                            or selected_document_category == current_category
+                        ),
+                    )
+                    and selected_document_category is not None
+                ):
                     try:
                         client.update_document_category(
                             document_id,
@@ -561,42 +565,26 @@ def render_compliance_page(client: APIClient) -> None:
             type="primary",
         )
 
-    last_result: dict[str, Any] | None = st.session_state.get(
-        "last_compliance_result"
-    )
+    last_result: dict[str, Any] | None = st.session_state.get("last_compliance_result")
 
     if submitted and not selected_document_ids:
         st.warning("Selecione pelo menos um documento organizacional.")
 
     if submitted and selected_document_ids:
-        selected_ids = ", ".join(selected_document_ids)
-        selected_requirement = requirement_labels[requirement_id]
-
-        query = (
-            "Execute uma análise documental de conformidade com a LGPD.\n\n"
-            f"Requisito selecionado: {selected_requirement}.\n"
-            f"Identificador: {requirement_id}.\n\n"
-            "Utilize exclusivamente estes documentos organizacionais "
-            f"como fontes de evidência: {selected_ids}.\n\n"
-            "Consulte o catálogo de requisitos e as referências legais "
-            "pertinentes. Pesquise evidências somente nos documentos "
-            "organizacionais informados. Execute a avaliação estruturada "
-            "do requisito selecionado.\n\n"
-            "Não utilize o texto da legislação como evidência de "
-            "conformidade da organização. Ausência de evidência não "
-            "significa automaticamente não conformidade. Não invente "
-            "informações, documentos, páginas ou trechos."
-        )
-
         try:
             with st.spinner(
-                "O agente está consultando a legislação e analisando "
-                "os documentos selecionados..."
+                "Consultando a legislação e analisando os documentos selecionados..."
             ):
-                result = client.run_agent(query)
+                result = client.assess_compliance(
+                    requirement_ids=[requirement_id],
+                    document_ids=selected_document_ids,
+                )
 
             st.session_state["last_compliance_result"] = result
-            st.session_state["last_compliance_requirement"] = selected_requirement
+            st.session_state["last_compliance_requirement"] = requirement_labels[
+                requirement_id
+            ]
+            last_result = result
 
         except APIClientError as exc:
             st.error("Não foi possível executar a análise.")
@@ -617,13 +605,7 @@ def render_compliance_page(client: APIClient) -> None:
                 if isinstance(assessment, dict):
                     render_assessment(assessment)
         else:
-            st.warning(
-                "O agente não retornou uma avaliação estruturada. "
-                "Confira a resposta textual abaixo."
-            )
-
-        with st.expander("Resposta textual do agente"):
-            st.markdown(last_result.get("answer", "Sem resposta textual."))
+            st.warning("A API não retornou avaliações estruturadas.")
 
 
 def main() -> None:

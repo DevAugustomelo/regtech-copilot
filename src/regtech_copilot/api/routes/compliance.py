@@ -1,8 +1,9 @@
 """Documentary LGPD compliance assessment endpoints."""
 
+import asyncio
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from regtech_copilot.api.dependencies import (
@@ -11,6 +12,7 @@ from regtech_copilot.api.dependencies import (
 from regtech_copilot.compliance.requirement_catalog import (
     get_lgpd_requirements,
 )
+from regtech_copilot.documents.catalog import DocumentCategory
 from regtech_copilot.schemas.compliance import (
     Assessment,
     FollowUpResponse,
@@ -49,9 +51,10 @@ class ComplianceAssessmentResponse(BaseModel):
 )
 async def assess_compliance(
     payload: ComplianceAssessmentRequest,
+    request: Request,
     orchestrator: ComplianceOrchestratorDependency,
 ) -> ComplianceAssessmentResponse:
-    """Assess selected LGPD requirements against indexed documents."""
+    """Assess selected LGPD requirements against organizational documents."""
 
     catalog = {item.requirement_id: item for item in get_lgpd_requirements()}
 
@@ -61,6 +64,27 @@ async def assess_compliance(
         raise HTTPException(
             status_code=422,
             detail=f"Unknown requirement IDs: {sorted(unknown_ids)}",
+        )
+
+    organizational_documents = await asyncio.to_thread(
+        request.app.state.document_catalog.list_by_category,
+        DocumentCategory.ORGANIZATIONAL,
+    )
+
+    allowed_document_ids = {
+        document.document_id for document in organizational_documents
+    }
+    requested_document_ids = {str(document_id) for document_id in payload.document_ids}
+
+    invalid_document_ids = requested_document_ids - allowed_document_ids
+
+    if invalid_document_ids:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Only organizational documents can be used as compliance "
+                f"evidence. Invalid document IDs: {sorted(invalid_document_ids)}"
+            ),
         )
 
     requirements = [

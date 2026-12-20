@@ -7,6 +7,7 @@ from regtech_copilot.documents.catalog import DocumentCatalog, DocumentCategory
 from regtech_copilot.retrieval.service import RetrievalService
 from regtech_copilot.schemas.compliance import LegalReference
 
+
 class LegalReferenceTool:
     """Retrieve legal excerpts exclusively from the indexed LGPD document."""
 
@@ -97,7 +98,9 @@ class LegalReferenceTool:
 
             if not isinstance(filename, str) or not filename.strip():
                 document = documents_by_id.get(chunk.document_id)
-                filename = document.filename if document is not None else "Documento legal"
+                filename = (
+                    document.filename if document is not None else "Documento legal"
+                )
 
             references.append(
                 LegalReference(

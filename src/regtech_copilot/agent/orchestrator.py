@@ -183,7 +183,9 @@ class AgentOrchestrator:
                         )
                     )
                 except ToolNotFoundError:
-                    logger.warning("Agent requested an unknown tool: %s", tool_call.name)
+                    logger.warning(
+                        "Agent requested an unknown tool: %s", tool_call.name
+                    )
                     result = self._tool_error(
                         "unknown_tool",
                         "The requested tool is not available.",

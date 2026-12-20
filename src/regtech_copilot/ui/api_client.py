@@ -127,6 +127,21 @@ class APIClient:
             json={"query": query},
         )
 
+    def assess_compliance(
+        self,
+        requirement_ids: list[str],
+        document_ids: list[str],
+    ) -> dict[str, Any]:
+        """Execute a deterministic compliance assessment."""
+        return self._request(
+            "POST",
+            "/compliance/assess",
+            json={
+                "requirement_ids": requirement_ids,
+                "document_ids": document_ids,
+            },
+        )
+
     def list_documents(self) -> dict[str, Any]:
         """List all indexed documents."""
         return self._request("GET", "/documents")
