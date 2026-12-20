@@ -1,9 +1,17 @@
 """Orchestration loop for the tool-using agent."""
 
 import json
+import logging
+from contextlib import suppress
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
 
 from regtech_copilot.agent.tool_registry import (
     ToolInputError,
@@ -15,6 +23,9 @@ from regtech_copilot.llm.base import (
     ToolCall,
     ToolCallingProvider,
 )
+from regtech_copilot.schemas.compliance import Assessment
+
+logger = logging.getLogger(__name__)
 
 
 class AgentRequest(BaseModel):
@@ -47,6 +58,7 @@ class AgentResponse(BaseModel):
     tool_calls_count: int
     input_tokens: int | None = None
     output_tokens: int | None = None
+    assessments: list[Assessment] = Field(default_factory=list)
 
 
 class AgentOrchestratorError(RuntimeError):
@@ -105,6 +117,7 @@ class AgentOrchestrator:
         has_input_tokens = False
         has_output_tokens = False
         tool_calls_count = 0
+        assessments: list[Assessment] = []
 
         for iteration in range(1, self.max_iterations + 1):
             response = await self.provider.generate_with_tools(
@@ -114,6 +127,13 @@ class AgentOrchestrator:
                 system_prompt=request.system_prompt,
                 tool_choice="auto",
                 messages=messages,
+            )
+
+            logger.info(
+                "Agent iteration %s/%s: requested tools=%s",
+                iteration,
+                self.max_iterations,
+                [call.name for call in response.tool_calls],
             )
 
             if response.input_tokens is not None:
@@ -140,6 +160,7 @@ class AgentOrchestrator:
                     tool_calls_count=tool_calls_count,
                     input_tokens=input_tokens if has_input_tokens else None,
                     output_tokens=output_tokens if has_output_tokens else None,
+                    assessments=assessments,
                 )
 
             if iteration == self.max_iterations:
@@ -162,21 +183,31 @@ class AgentOrchestrator:
                         )
                     )
                 except ToolNotFoundError:
+                    logger.warning("Agent requested an unknown tool: %s", tool_call.name)
                     result = self._tool_error(
                         "unknown_tool",
                         "The requested tool is not available.",
                     )
                 except ToolInputError:
+                    logger.exception("Invalid input for agent tool: %s", tool_call.name)
                     result = self._tool_error(
                         "invalid_arguments",
                         "The tool arguments are invalid. Check the required "
                         "parameters and try again.",
                     )
                 except Exception:
+                    logger.exception("Agent tool execution failed: %s", tool_call.name)
                     result = self._tool_error(
                         "execution_error",
                         "The tool could not be executed.",
                     )
+
+                if tool_call.name in {
+                    "assess_requirement",
+                    "reassess_requirement",
+                }:
+                    with suppress(ValidationError):
+                        assessments.append(Assessment.model_validate_json(result))
 
                 messages.append(
                     {

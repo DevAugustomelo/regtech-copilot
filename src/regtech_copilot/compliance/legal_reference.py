@@ -3,12 +3,9 @@
 import re
 from uuid import UUID
 
-from regtech_copilot.documents.catalog import DocumentCatalog
+from regtech_copilot.documents.catalog import DocumentCatalog, DocumentCategory
 from regtech_copilot.retrieval.service import RetrievalService
 from regtech_copilot.schemas.compliance import LegalReference
-
-LGPD_DOCUMENT_ID = UUID("035a58cb-536b-40b0-b01b-facba17d0144")
-
 
 class LegalReferenceTool:
     """Retrieve legal excerpts exclusively from the indexed LGPD document."""
@@ -55,15 +52,22 @@ class LegalReferenceTool:
 
         article_number = self._extract_article_number(legal_reference)
 
-        document = self.document_catalog.get(str(LGPD_DOCUMENT_ID))
+        documents = self.document_catalog.list_by_category(
+            DocumentCategory.LEGAL_REFERENCE
+        )
 
-        if document is None:
-            raise ValueError("The indexed LGPD document was not found.")
+        if not documents:
+            raise ValueError("No indexed legal-reference document was found.")
+
+        documents_by_id = {
+            UUID(document.document_id): document for document in documents
+        }
+        document_ids = list(documents_by_id)
 
         results = await self.retrieval_service.retrieve(
             query=query,
             top_k=top_k,
-            document_ids=[LGPD_DOCUMENT_ID],
+            document_ids=document_ids,
         )
 
         references: list[LegalReference] = []
@@ -92,7 +96,8 @@ class LegalReferenceTool:
             filename = chunk.metadata.get("filename")
 
             if not isinstance(filename, str) or not filename.strip():
-                filename = document.filename
+                document = documents_by_id.get(chunk.document_id)
+                filename = document.filename if document is not None else "Documento legal"
 
             references.append(
                 LegalReference(

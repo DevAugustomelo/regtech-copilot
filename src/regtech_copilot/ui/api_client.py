@@ -85,6 +85,7 @@ class APIClient:
         self,
         filename: str,
         file_content: bytes,
+        category: str,
     ) -> dict[str, Any]:
         """Upload a PDF and execute the document ingestion pipeline."""
         return self._request(
@@ -97,6 +98,7 @@ class APIClient:
                     "application/pdf",
                 )
             },
+            data={"category": category},
             timeout=httpx.Timeout(self._upload_timeout, connect=10.0),
         )
 
@@ -117,6 +119,14 @@ class APIClient:
             json=payload,
         )
 
+    def run_agent(self, query: str) -> dict[str, Any]:
+        """Execute the LGPD compliance agent."""
+        return self._request(
+            "POST",
+            "/agent/run",
+            json={"query": query},
+        )
+
     def list_documents(self) -> dict[str, Any]:
         """List all indexed documents."""
         return self._request("GET", "/documents")
@@ -124,6 +134,18 @@ class APIClient:
     def get_document(self, document_id: str) -> dict[str, Any]:
         """Retrieve details for one indexed document."""
         return self._request("GET", f"/documents/{document_id}")
+
+    def update_document_category(
+        self,
+        document_id: str,
+        category: str,
+    ) -> dict[str, Any]:
+        """Update a document category without reindexing it."""
+        return self._request(
+            "PATCH",
+            f"/documents/{document_id}/category",
+            json={"category": category},
+        )
 
     def delete_document(self, document_id: str) -> dict[str, Any]:
         """Delete a document and its associated indexes."""

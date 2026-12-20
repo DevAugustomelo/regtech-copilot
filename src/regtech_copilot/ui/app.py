@@ -7,6 +7,11 @@ import streamlit as st
 
 from regtech_copilot.ui.api_client import APIClient, APIClientError
 
+CATEGORY_LABELS = {
+    "legal_reference": "Referência legal",
+    "organizational": "Documento organizacional",
+}
+
 st.set_page_config(
     page_title="RegTech Copilot",
     page_icon="⚖️",
@@ -45,7 +50,11 @@ def render_sidebar() -> tuple[APIClient, str]:
     st.sidebar.divider()
     page = st.sidebar.radio(
         "Navegação",
-        options=["Consultar legislação", "Gerenciar documentos"],
+        options=[
+            "Consultar legislação",
+            "Analisar conformidade LGPD",
+            "Gerenciar documentos",
+        ],
         index=0,
     )
 
@@ -91,11 +100,23 @@ def render_upload_page(client: APIClient) -> None:
         st.write(f"**Arquivo selecionado:** {uploaded_file.name}")
         st.caption(f"Tamanho: {uploaded_file.size / (1024 * 1024):.2f} MB")
 
+        selected_category = st.selectbox(
+            "Categoria do documento",
+            options=list(CATEGORY_LABELS),
+            format_func=lambda value: CATEGORY_LABELS[value],
+            index=None,
+            placeholder="Selecione a categoria",
+            help=(
+                "Referência legal contém normas e regulamentações. "
+                "Documento organizacional contém evidências da organização."
+            ),
+        )
+
         if st.button(
             "Enviar e processar documento",
             type="primary",
-            disabled=uploaded_file.size == 0,
-        ):
+            disabled=uploaded_file.size == 0 or selected_category is None,
+        ) and selected_category is not None:
             try:
                 with st.spinner(
                     "Processando documento... Isso pode levar alguns minutos."
@@ -103,6 +124,7 @@ def render_upload_page(client: APIClient) -> None:
                     result = client.upload_document(
                         filename=uploaded_file.name,
                         file_content=uploaded_file.getvalue(),
+                        category=selected_category,
                     )
 
                 st.success("Documento processado e indexado com sucesso!")
@@ -116,6 +138,9 @@ def render_upload_page(client: APIClient) -> None:
                 )
 
                 st.write(f"**Documento:** {result['filename']}")
+                st.write(
+                    f"**Categoria:** {CATEGORY_LABELS[selected_category]}"
+                )
                 st.write(f"**ID:** `{result['document_id']}`")
                 st.write(f"**Modelo de embedding:** `{result['embedding_model']}`")
 
@@ -165,6 +190,47 @@ def render_upload_page(client: APIClient) -> None:
                 st.caption(
                     f"Cadastrado em: {document.get('created_at', 'Não informado')}"
                 )
+
+                current_category = document.get("category")
+                st.caption(
+                    "Categoria atual: "
+                    f"{CATEGORY_LABELS.get(current_category, 'Não classificado')}"
+                )
+
+                selected_document_category = st.selectbox(
+                    "Alterar categoria",
+                    options=list(CATEGORY_LABELS),
+                    format_func=lambda value: CATEGORY_LABELS[value],
+                    index=(
+                        list(CATEGORY_LABELS).index(current_category)
+                        if current_category in CATEGORY_LABELS
+                        else None
+                    ),
+                    placeholder="Selecione a categoria",
+                    key=f"category_{document_id}",
+                )
+
+                if st.button(
+                    "Salvar categoria",
+                    key=f"save_category_{document_id}",
+                    disabled=(
+                        selected_document_category is None
+                        or selected_document_category == current_category
+                    ),
+                ) and selected_document_category is not None:
+                    try:
+                        client.update_document_category(
+                            document_id,
+                            selected_document_category,
+                        )
+                        st.session_state["document_action_message"] = (
+                            f"Categoria de '{filename}' atualizada para "
+                            f"{CATEGORY_LABELS[selected_document_category]}."
+                        )
+                        st.rerun()
+                    except APIClientError as exc:
+                        st.error("Não foi possível atualizar a categoria.")
+                        st.warning(str(exc))
 
                 if document.get("file_exists", False):
                     st.success("Arquivo PDF disponível")
@@ -347,12 +413,227 @@ def render_query_page(client: APIClient) -> None:
         render_query_result(saved_result)
 
 
+def render_assessment(assessment: dict[str, Any]) -> None:
+    """Render one structured compliance assessment."""
+    requirement = assessment.get("requirement", {})
+    status = assessment.get("status", "nao_avaliado")
+
+    status_labels = {
+        "atendido": "Atendido",
+        "nao_atendido": "Não atendido",
+        "evidencia_insuficiente": "Evidência insuficiente",
+        "nao_avaliado": "Não avaliado",
+    }
+
+    st.subheader(requirement.get("title", "Requisito sem título"))
+    st.caption(
+        f"{requirement.get('requirement_id', 'ID não informado')} · "
+        f"{requirement.get('legal_reference', 'Referência não informada')}"
+    )
+
+    st.metric("Resultado da avaliação", status_labels.get(status, status))
+
+    st.markdown("**Justificativa**")
+    st.write(assessment.get("justification", "Não informada."))
+
+    evidence = assessment.get("evidence", [])
+    document_evidence = [
+        item for item in evidence if item.get("source_type") == "document"
+    ]
+    user_responses = [
+        item for item in evidence if item.get("source_type") == "user_response"
+    ]
+
+    st.markdown(f"**Evidências documentais ({len(document_evidence)})**")
+
+    if document_evidence:
+        for item in document_evidence:
+            filename = item.get("filename", "Documento sem nome")
+            page = item.get("page_number")
+            page_label = f" · Página {page}" if page else ""
+
+            with st.expander(f"📄 {filename}{page_label}"):
+                st.markdown(item.get("excerpt", "Trecho não disponível."))
+                st.caption(f"ID da evidência: {item.get('evidence_id', '—')}")
+                st.caption(f"Chunk: {item.get('chunk_id', '—')}")
+    else:
+        st.info("Nenhuma evidência documental foi identificada.")
+
+    if user_responses:
+        st.markdown("**Informações fornecidas pelo usuário**")
+        for item in user_responses:
+            st.info(item.get("excerpt", "Informação não disponível."))
+
+    legal_references = assessment.get("legal_references", [])
+    st.markdown(f"**Referências legais ({len(legal_references)})**")
+
+    for item in legal_references:
+        filename = item.get("filename", "Documento legal")
+        page = item.get("page_number")
+        page_label = f" · Página {page}" if page else ""
+
+        with st.expander(f"⚖️ {filename}{page_label}"):
+            st.markdown(item.get("excerpt", "Trecho não disponível."))
+            st.caption(f"Chunk: {item.get('chunk_id', '—')}")
+
+    for field, title in [
+        ("gaps", "Lacunas identificadas"),
+        ("recommendations", "Recomendações"),
+        ("follow_up_questions", "Perguntas complementares"),
+    ]:
+        items = assessment.get(field, [])
+        st.markdown(f"**{title}**")
+
+        if items:
+            for item in items:
+                st.markdown(f"- {item}")
+        else:
+            st.caption("Nenhum item registrado.")
+
+
+def render_compliance_page(client: APIClient) -> None:
+    """Render the LGPD compliance assessment workflow."""
+    st.title("🔎 Analisar conformidade LGPD")
+    st.write(
+        "Selecione um requisito da LGPD e os documentos organizacionais "
+        "que serão utilizados como evidência para a avaliação."
+    )
+
+    requirements = [
+        ("LGPD-ART-06", "Princípios do tratamento de dados"),
+        ("LGPD-ART-07", "Bases legais para o tratamento"),
+        ("LGPD-ART-09", "Transparência das informações"),
+        ("LGPD-ART-18", "Direitos dos titulares"),
+        ("LGPD-ART-37", "Registro das operações de tratamento"),
+        ("LGPD-ART-39", "Instruções ao operador"),
+        ("LGPD-ART-46", "Medidas de segurança"),
+        ("LGPD-ART-48", "Comunicação de incidentes de segurança"),
+    ]
+
+    try:
+        catalog = client.list_documents()
+        documents = [
+            document
+            for document in catalog.get("documents", [])
+            if document.get("file_exists", False)
+            and document.get("category") == "organizational"
+        ]
+    except APIClientError as exc:
+        st.error("Não foi possível carregar os documentos.")
+        st.warning(str(exc))
+        return
+
+    if not documents:
+        st.warning(
+            "Nenhum documento organizacional disponível. "
+            "Envie documentos na página Gerenciar documentos."
+        )
+        return
+
+    requirement_labels = {
+        requirement_id: f"{requirement_id} — {title}"
+        for requirement_id, title in requirements
+    }
+
+    document_options = {
+        document["document_id"]: document["filename"] for document in documents
+    }
+
+    with st.form("compliance_assessment_form"):
+        requirement_id = st.selectbox(
+            "Requisito da LGPD",
+            options=list(requirement_labels),
+            format_func=lambda value: requirement_labels[value],
+        )
+
+        selected_document_ids = st.multiselect(
+            "Documentos organizacionais",
+            options=list(document_options),
+            format_func=lambda value: document_options[value],
+            help=(
+                "Selecione somente documentos que possam servir como "
+                "evidência das práticas da organização."
+            ),
+        )
+
+        submitted = st.form_submit_button(
+            "Executar análise de conformidade",
+            type="primary",
+        )
+
+    last_result: dict[str, Any] | None = st.session_state.get(
+        "last_compliance_result"
+    )
+
+    if submitted and not selected_document_ids:
+        st.warning("Selecione pelo menos um documento organizacional.")
+
+    if submitted and selected_document_ids:
+        selected_ids = ", ".join(selected_document_ids)
+        selected_requirement = requirement_labels[requirement_id]
+
+        query = (
+            "Execute uma análise documental de conformidade com a LGPD.\n\n"
+            f"Requisito selecionado: {selected_requirement}.\n"
+            f"Identificador: {requirement_id}.\n\n"
+            "Utilize exclusivamente estes documentos organizacionais "
+            f"como fontes de evidência: {selected_ids}.\n\n"
+            "Consulte o catálogo de requisitos e as referências legais "
+            "pertinentes. Pesquise evidências somente nos documentos "
+            "organizacionais informados. Execute a avaliação estruturada "
+            "do requisito selecionado.\n\n"
+            "Não utilize o texto da legislação como evidência de "
+            "conformidade da organização. Ausência de evidência não "
+            "significa automaticamente não conformidade. Não invente "
+            "informações, documentos, páginas ou trechos."
+        )
+
+        try:
+            with st.spinner(
+                "O agente está consultando a legislação e analisando "
+                "os documentos selecionados..."
+            ):
+                result = client.run_agent(query)
+
+            st.session_state["last_compliance_result"] = result
+            st.session_state["last_compliance_requirement"] = selected_requirement
+
+        except APIClientError as exc:
+            st.error("Não foi possível executar a análise.")
+            st.warning(str(exc))
+
+    if isinstance(last_result, dict):
+        st.divider()
+        st.subheader("Resultado da análise")
+
+        previous_requirement = st.session_state.get("last_compliance_requirement")
+        if previous_requirement:
+            st.caption(f"Requisito solicitado: {previous_requirement}")
+
+        assessments = last_result.get("assessments", [])
+
+        if assessments:
+            for assessment in assessments:
+                if isinstance(assessment, dict):
+                    render_assessment(assessment)
+        else:
+            st.warning(
+                "O agente não retornou uma avaliação estruturada. "
+                "Confira a resposta textual abaixo."
+            )
+
+        with st.expander("Resposta textual do agente"):
+            st.markdown(last_result.get("answer", "Sem resposta textual."))
+
+
 def main() -> None:
     """Run the Streamlit application."""
     client, page = render_sidebar()
 
     if page == "Gerenciar documentos":
         render_upload_page(client)
+    elif page == "Analisar conformidade LGPD":
+        render_compliance_page(client)
     else:
         render_query_page(client)
 

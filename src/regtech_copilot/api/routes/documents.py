@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
 
 from regtech_copilot.api.dependencies import IngestionServiceDependency
 from regtech_copilot.documents.catalog import (
+    DocumentCategory,
     DocumentRecord,
     DuplicateDocumentError,
 )
@@ -37,6 +38,7 @@ class DocumentUploadResponse(BaseModel):
     chunks_created: int
     embedding_model: str
     embedding_dimensions: int
+    category: DocumentCategory
 
 
 class DocumentSummaryResponse(BaseModel):
@@ -48,6 +50,13 @@ class DocumentSummaryResponse(BaseModel):
     chunks_created: int
     created_at: str
     file_exists: bool
+    category: DocumentCategory | None
+
+
+class DocumentCategoryUpdateRequest(BaseModel):
+    """Request schema for changing a document category."""
+
+    category: DocumentCategory
 
 
 class DocumentListResponse(BaseModel):
@@ -144,6 +153,7 @@ def _document_summary(record: DocumentRecord) -> DocumentSummaryResponse:
         chunks_created=record.chunks_created,
         created_at=record.created_at,
         file_exists=Path(record.source_path).is_file(),
+        category=record.category,
     )
 
 
@@ -215,6 +225,7 @@ async def upload_document(
     request: Request,
     ingestion_service: IngestionServiceDependency,
     file: Annotated[UploadFile, File()],
+    category: Annotated[DocumentCategory, Form()],
 ) -> DocumentUploadResponse:
     """Upload a PDF and execute the complete ingestion pipeline."""
 
@@ -267,6 +278,7 @@ async def upload_document(
                 chunks_created=ingestion_result.chunks_created,
                 embedding_model=ingestion_result.embedding_model,
                 embedding_dimensions=ingestion_result.embedding_dimensions,
+                category=category,
             )
             registered = True
 
@@ -277,6 +289,7 @@ async def upload_document(
             chunks_created=ingestion_result.chunks_created,
             embedding_model=ingestion_result.embedding_model,
             embedding_dimensions=ingestion_result.embedding_dimensions,
+            category=category,
         )
 
     except DuplicateDocumentError as exc:
@@ -321,6 +334,33 @@ async def upload_document(
             shutil.rmtree(upload_directory, ignore_errors=True)
 
         await file.close()
+
+
+@router.patch(
+    "/documents/{document_id}/category",
+    response_model=DocumentSummaryResponse,
+    summary="Update document category",
+)
+async def update_document_category(
+    document_id: UUID,
+    payload: DocumentCategoryUpdateRequest,
+    request: Request,
+) -> DocumentSummaryResponse:
+    """Change a document category without reindexing it."""
+
+    record = await asyncio.to_thread(
+        request.app.state.document_catalog.update_category,
+        str(document_id),
+        payload.category,
+    )
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found.",
+        )
+
+    return _document_summary(record)
 
 
 @router.delete(
