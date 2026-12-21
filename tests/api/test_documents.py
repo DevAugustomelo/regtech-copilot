@@ -77,6 +77,7 @@ def upload_pdf(client: TestClient, content: bytes = PDF_CONTENT):
     return client.post(
         "/documents",
         files={"file": ("lgpd.pdf", content, "application/pdf")},
+        data={"category": "organizational"},
     )
 
 
@@ -114,6 +115,7 @@ def test_upload_rejects_non_pdf_extension(client: TestClient) -> None:
     response = client.post(
         "/documents",
         files={"file": ("document.txt", b"Some text", "text/plain")},
+        data={"category": "organizational"},
     )
 
     assert response.status_code == 415
@@ -123,6 +125,7 @@ def test_upload_rejects_invalid_pdf_signature(client: TestClient) -> None:
     response = client.post(
         "/documents",
         files={"file": ("document.pdf", b"This is not a PDF", "application/pdf")},
+        data={"category": "organizational"},
     )
 
     assert response.status_code == 415
@@ -132,6 +135,7 @@ def test_upload_rejects_empty_file(client: TestClient) -> None:
     response = client.post(
         "/documents",
         files={"file": ("empty.pdf", b"", "application/pdf")},
+        data={"category": "organizational"},
     )
 
     assert response.status_code == 400

@@ -280,8 +280,9 @@ class ChromaVectorStore:
         self,
         query_embedding: list[float],
         top_k: int = 5,
+        document_ids: list[UUID] | None = None,
     ) -> list[VectorSearchResult]:
-        """Retrieve the most similar chunks."""
+        """Retrieve similar chunks, optionally restricted to documents."""
 
         if not query_embedding:
             raise ValueError("Query embedding cannot be empty.")
@@ -289,7 +290,17 @@ class ChromaVectorStore:
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero.")
 
+        if document_ids is not None and not document_ids:
+            return []
+
         self._validate_embeddings([query_embedding])
+
+        where: Where | None = None
+        if document_ids is not None:
+            where = cast(
+                Where,
+                {"document_id": {"$in": [str(item) for item in document_ids]}},
+            )
 
         try:
             collection_count = self.collection.count()
@@ -300,6 +311,7 @@ class ChromaVectorStore:
             result = self.collection.query(
                 query_embeddings=cast(Embeddings, [query_embedding]),
                 n_results=min(top_k, collection_count),
+                where=where,
                 include=["documents", "metadatas", "distances"],
             )
         except Exception as exc:

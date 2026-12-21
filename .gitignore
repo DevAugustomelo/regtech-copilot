@@ -72,3 +72,4 @@ model_cache/
 
 # Build and runtime artifacts
 dist/
+repomix-output.xml

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 
 
@@ -14,6 +15,13 @@ class DocumentCatalogError(Exception):
 
 class DuplicateDocumentError(DocumentCatalogError):
     """Raised when a document with the same SHA-256 already exists."""
+
+
+class DocumentCategory(StrEnum):
+    """Explicit purpose assigned to an indexed document."""
+
+    LEGAL_REFERENCE = "legal_reference"
+    ORGANIZATIONAL = "organizational"
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +37,7 @@ class DocumentRecord:
     embedding_model: str | None
     embedding_dimensions: int | None
     created_at: str
+    category: DocumentCategory | None
 
 
 class DocumentCatalog:
@@ -51,10 +60,34 @@ class DocumentCatalog:
                         chunks_created INTEGER NOT NULL,
                         embedding_model TEXT,
                         embedding_dimensions INTEGER,
-                        created_at TEXT NOT NULL
+                        created_at TEXT NOT NULL,
+                        category TEXT CHECK (
+                            category IS NULL OR category IN (
+                                'legal_reference', 'organizational'
+                            )
+                        )
                     )
                     """
                 )
+
+                columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(documents)"
+                    ).fetchall()
+                }
+
+                if "category" not in columns:
+                    connection.execute(
+                        """
+                        ALTER TABLE documents
+                        ADD COLUMN category TEXT CHECK (
+                            category IS NULL OR category IN (
+                                'legal_reference', 'organizational'
+                            )
+                        )
+                        """
+                    )
         except sqlite3.Error as exc:
             raise DocumentCatalogError(
                 f"Failed to initialize document catalog: {exc}"
@@ -81,6 +114,8 @@ class DocumentCatalog:
     @staticmethod
     def _deserialize(row: sqlite3.Row) -> DocumentRecord:
         """Convert a database row into a document record."""
+        category = row["category"]
+
         return DocumentRecord(
             document_id=row["document_id"],
             filename=row["filename"],
@@ -91,6 +126,7 @@ class DocumentCatalog:
             embedding_model=row["embedding_model"],
             embedding_dimensions=row["embedding_dimensions"],
             created_at=row["created_at"],
+            category=DocumentCategory(category) if category is not None else None,
         )
 
     def register(
@@ -104,8 +140,13 @@ class DocumentCatalog:
         chunks_created: int,
         embedding_model: str | None = None,
         embedding_dimensions: int | None = None,
+        category: DocumentCategory | None = None,
     ) -> DocumentRecord:
-        """Register a successfully indexed document."""
+        """Register a successfully indexed document.
+
+        ``category=None`` is reserved for legacy documents discovered while
+        synchronizing existing indexes. New uploads must provide a category.
+        """
         if not document_id.strip():
             raise ValueError("document_id cannot be empty.")
 
@@ -120,6 +161,9 @@ class DocumentCatalog:
 
         if sha256 is not None and len(sha256) != 64:
             raise ValueError("sha256 must contain exactly 64 hexadecimal characters.")
+
+        if category is not None:
+            category = DocumentCategory(category)
 
         created_at = datetime.now(UTC).isoformat()
 
@@ -136,9 +180,10 @@ class DocumentCatalog:
                         chunks_created,
                         embedding_model,
                         embedding_dimensions,
-                        created_at
+                        created_at,
+                        category
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         document_id,
@@ -150,6 +195,7 @@ class DocumentCatalog:
                         embedding_model,
                         embedding_dimensions,
                         created_at,
+                        category.value if category is not None else None,
                     ),
                 )
 
@@ -229,6 +275,66 @@ class DocumentCatalog:
             raise DocumentCatalogError(f"Failed to list documents: {exc}") from exc
 
         return [self._deserialize(row) for row in rows]
+
+    def list_by_category(
+        self,
+        category: DocumentCategory,
+    ) -> list[DocumentRecord]:
+        """List documents explicitly assigned to a category."""
+        category = DocumentCategory(category)
+
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT * FROM documents
+                    WHERE category = ?
+                    ORDER BY created_at DESC, filename ASC
+                    """,
+                    (category.value,),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise DocumentCatalogError(
+                f"Failed to list documents by category: {exc}"
+            ) from exc
+
+        return [self._deserialize(row) for row in rows]
+
+    def update_category(
+        self,
+        document_id: str,
+        category: DocumentCategory,
+    ) -> DocumentRecord | None:
+        """Assign or change a document category; return None if not found."""
+        category = DocumentCategory(category)
+
+        try:
+            with self._connect() as connection:
+                cursor = connection.execute(
+                    """
+                    UPDATE documents
+                    SET category = ?
+                    WHERE document_id = ?
+                    """,
+                    (category.value, document_id),
+                )
+
+                if cursor.rowcount == 0:
+                    return None
+
+                row = connection.execute(
+                    """
+                    SELECT * FROM documents
+                    WHERE document_id = ?
+                    """,
+                    (document_id,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            raise DocumentCatalogError(
+                f"Failed to update document category: {exc}"
+            ) from exc
+
+        return self._deserialize(row) if row is not None else None
 
     def delete(self, document_id: str) -> bool:
         """Delete a document record and return whether it existed."""

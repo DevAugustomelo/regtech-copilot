@@ -70,11 +70,16 @@ class RetrievalService:
         self,
         query: str,
         top_k: int | None = None,
+        document_ids: list[UUID] | None = None,
+        expand_article_context: bool = True,
     ) -> list[RetrievalResult]:
         """Retrieve and fuse semantic and lexical search results."""
 
         if not query.strip():
             raise ValueError("Query cannot be empty.")
+
+        if document_ids is not None and not document_ids:
+            return []
 
         result_limit = self.top_k if top_k is None else top_k
 
@@ -117,6 +122,7 @@ class RetrievalService:
                 self.vector_store.search,
                 query_embedding,
                 candidate_limit,
+                document_ids,
             ),
             asyncio.gather(
                 *(
@@ -124,6 +130,7 @@ class RetrievalService:
                         self.lexical_store.search,
                         lexical_query,
                         candidate_limit,
+                        document_ids,
                     )
                     for lexical_query in lexical_queries
                 )
@@ -186,6 +193,9 @@ class RetrievalService:
             )
 
         ranked_results = ranked_results[:result_limit]
+
+        if not expand_article_context:
+            return ranked_results
 
         # Expand retrieved articles with their neighboring chunks.
         article_keys: list[tuple[UUID, str]] = []

@@ -30,8 +30,9 @@ class VectorStore(Protocol):
         self,
         query_embedding: list[float],
         top_k: int = 5,
+        document_ids: list[UUID] | None = None,
     ) -> list[VectorSearchResult]:
-        """Retrieve the most similar chunks for a query embedding."""
+        """Retrieve similar chunks, optionally restricted to documents."""
         ...
 
     def search_by_article(

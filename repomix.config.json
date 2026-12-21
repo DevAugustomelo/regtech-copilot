@@ -1,0 +1,34 @@
+{
+  "output": {
+    "file_path": "/mnt/c/Users/augusto/Downloads/repomix-output.xml",
+    "style": "xml",
+    "header_text": "Base de código oficial deste projeto Python (gerenciado com uv). O código Python está comprimido (apenas assinaturas, classes e estrutura). Peça o arquivo completo se precisar editar sua lógica interna.",
+    "remove_comments": true,
+    "remove_empty_lines": true,
+    "show_line_numbers": false,
+    "compress": true,
+    "calculate_tokens": true
+  },
+  "include": [
+    "src/regtech_copilot/**/*.py",
+    "pyproject.toml",
+    "compose.yaml",
+    "Dockerfile",
+    ".env.example",
+    "README.md"
+  ],
+  "ignore": {
+    "use_gitignore": true,
+    "custom_patterns": [
+      ".env*",
+      "uv.lock",
+      "repomix-output.*",
+      "tests/**",
+      "**/*.pyc",
+      "**/__pycache__/**"
+    ]
+  },
+  "security": {
+    "enable_security_check": false
+  }
+}
