@@ -2,7 +2,10 @@
 
 from uuid import UUID
 
-from regtech_copilot.documents.catalog import DocumentCatalog
+from regtech_copilot.documents.catalog import (
+    DocumentCatalog,
+    DocumentCategory,
+)
 from regtech_copilot.retrieval.service import RetrievalService
 from regtech_copilot.schemas.compliance import Evidence, EvidenceSource
 
@@ -35,10 +38,21 @@ class EvidenceSearchTool:
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero.")
 
+        organizational_document_ids: list[UUID] = []
+        for document_id in dict.fromkeys(document_ids):
+            record = self.document_catalog.get(str(document_id))
+            if record is None:
+                raise ValueError(f"Document not found: {document_id}")
+            if record.category == DocumentCategory.ORGANIZATIONAL:
+                organizational_document_ids.append(document_id)
+
+        if not organizational_document_ids:
+            return []
+
         results = await self.retrieval_service.retrieve(
             query=query,
             top_k=top_k,
-            document_ids=document_ids,
+            document_ids=organizational_document_ids,
             expand_article_context=False,
         )
 

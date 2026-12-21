@@ -193,6 +193,29 @@ class AssessmentEngine:
         if not legal_references:
             raise ValueError("At least one legal reference is required.")
 
+        if not evidence:
+            return Assessment(
+                requirement=requirement,
+                status=AssessmentStatus.NAO_AVALIADO,
+                justification=(
+                    "Não foram localizadas evidências documentais "
+                    "organizacionais relevantes para avaliar este requisito."
+                ),
+                gaps=[
+                    "Não há evidências documentais organizacionais "
+                    "disponíveis para análise."
+                ],
+                recommendations=[
+                    "Disponibilizar documentos organizacionais "
+                    "relacionados ao requisito para permitir a avaliação."
+                ],
+                follow_up_questions=[
+                    "Quais documentos organizacionais demonstram "
+                    "as práticas adotadas para atender a este requisito?"
+                ],
+                legal_references=legal_references,
+            )
+
         context = {
             "requirement": requirement.model_dump(mode="json"),
             "legal_references": [

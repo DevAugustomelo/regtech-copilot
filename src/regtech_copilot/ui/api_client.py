@@ -142,6 +142,23 @@ class APIClient:
             },
         )
 
+    def reassess_compliance(
+        self,
+        previous_assessment: dict[str, Any],
+        responses: list[dict[str, str]],
+        document_ids: list[str],
+    ) -> dict[str, Any]:
+        """Reassess a previous compliance assessment using follow-up responses."""
+        return self._request(
+            "POST",
+            "/compliance/reassess",
+            json={
+                "previous_assessment": previous_assessment,
+                "responses": responses,
+                "document_ids": document_ids,
+            },
+        )
+
     def list_documents(self) -> dict[str, Any]:
         """List all indexed documents."""
         return self._request("GET", "/documents")

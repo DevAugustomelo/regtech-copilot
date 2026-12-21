@@ -3,7 +3,8 @@
 import json
 import logging
 from contextlib import suppress
-from typing import Any
+from typing import Any, Literal
+from uuid import uuid4
 
 from pydantic import (
     BaseModel,
@@ -48,9 +49,21 @@ class AgentRequest(BaseModel):
         return value
 
 
+class AgentStep(BaseModel):
+    """Trace of one tool invocation during an agent execution."""
+
+    iteration: int
+    tool_call_id: str
+    tool_name: str
+    arguments: dict[str, Any]
+    result: str
+    status: Literal["success", "error"]
+
+
 class AgentResponse(BaseModel):
     """Final response returned by the agent."""
 
+    execution_id: str
     answer: str
     provider: str
     model: str
@@ -59,6 +72,7 @@ class AgentResponse(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     assessments: list[Assessment] = Field(default_factory=list)
+    trajectory: list[AgentStep] = Field(default_factory=list)
 
 
 class AgentOrchestratorError(RuntimeError):
@@ -70,7 +84,7 @@ class AgentResponseError(AgentOrchestratorError):
 
 
 class AgentMaxIterationsError(AgentOrchestratorError):
-    """Raised when the agent reaches its maximum LLM iterations."""
+    """Raised when the agent reaches its maximum number of LLM iterations."""
 
 
 class AgentOrchestrator:
@@ -94,6 +108,7 @@ class AgentOrchestrator:
     async def run(self, request: AgentRequest) -> AgentResponse:
         """Run the agent until the provider returns a final answer."""
 
+        execution_id = str(uuid4())
         tools = self.tool_registry.get_schemas()
         messages: list[dict[str, Any]] = []
 
@@ -118,6 +133,7 @@ class AgentOrchestrator:
         has_output_tokens = False
         tool_calls_count = 0
         assessments: list[Assessment] = []
+        trajectory: list[AgentStep] = []
 
         for iteration in range(1, self.max_iterations + 1):
             response = await self.provider.generate_with_tools(
@@ -130,7 +146,8 @@ class AgentOrchestrator:
             )
 
             logger.info(
-                "Agent iteration %s/%s: requested tools=%s",
+                "Agent execution=%s iteration=%s/%s requested_tools=%s",
+                execution_id,
                 iteration,
                 self.max_iterations,
                 [call.name for call in response.tool_calls],
@@ -153,6 +170,7 @@ class AgentOrchestrator:
                     )
 
                 return AgentResponse(
+                    execution_id=execution_id,
                     answer=answer,
                     provider=response.provider,
                     model=response.model,
@@ -161,18 +179,33 @@ class AgentOrchestrator:
                     input_tokens=input_tokens if has_input_tokens else None,
                     output_tokens=output_tokens if has_output_tokens else None,
                     assessments=assessments,
+                    trajectory=trajectory,
                 )
 
             if iteration == self.max_iterations:
-                raise AgentMaxIterationsError(
-                    "The agent reached the maximum number of LLM iterations "
-                    "without receiving a final answer."
+                return AgentResponse(
+                    execution_id=execution_id,
+                    answer=(
+                        "A análise foi interrompida porque o agente atingiu "
+                        "o limite máximo de iterações. As ferramentas "
+                        "solicitadas na última iteração não foram executadas. "
+                        "A trajetória registra as etapas executadas anteriormente."
+                    ),
+                    provider=response.provider,
+                    model=response.model,
+                    iterations=iteration,
+                    tool_calls_count=tool_calls_count,
+                    input_tokens=input_tokens if has_input_tokens else None,
+                    output_tokens=output_tokens if has_output_tokens else None,
+                    assessments=assessments,
+                    trajectory=trajectory,
                 )
 
             messages.append(self._build_assistant_message(response))
 
             for tool_call in response.tool_calls:
                 tool_calls_count += 1
+                status: Literal["success", "error"] = "success"
 
                 try:
                     result = await self.tool_registry.execute(
@@ -184,27 +217,51 @@ class AgentOrchestrator:
                     )
                 except ToolNotFoundError:
                     logger.warning(
-                        "Agent requested an unknown tool: %s", tool_call.name
+                        "Agent execution=%s requested unknown tool=%s",
+                        execution_id,
+                        tool_call.name,
                     )
                     result = self._tool_error(
                         "unknown_tool",
                         "The requested tool is not available.",
                     )
+                    status = "error"
                 except ToolInputError:
-                    logger.exception("Invalid input for agent tool: %s", tool_call.name)
+                    logger.warning(
+                        "Agent execution=%s supplied invalid arguments for tool=%s",
+                        execution_id,
+                        tool_call.name,
+                    )
                     result = self._tool_error(
                         "invalid_arguments",
                         "The tool arguments are invalid. Check the required "
                         "parameters and try again.",
                     )
+                    status = "error"
                 except Exception:
-                    logger.exception("Agent tool execution failed: %s", tool_call.name)
+                    logger.exception(
+                        "Agent execution=%s tool execution failed: %s",
+                        execution_id,
+                        tool_call.name,
+                    )
                     result = self._tool_error(
                         "execution_error",
                         "The tool could not be executed.",
                     )
+                    status = "error"
 
-                if tool_call.name in {
+                trajectory.append(
+                    AgentStep(
+                        iteration=iteration,
+                        tool_call_id=tool_call.id,
+                        tool_name=tool_call.name,
+                        arguments=tool_call.arguments,
+                        result=result,
+                        status=status,
+                    )
+                )
+
+                if status == "success" and tool_call.name in {
                     "assess_requirement",
                     "reassess_requirement",
                 }:

@@ -72,7 +72,7 @@ async def assess_compliance(
     )
 
     allowed_document_ids = {
-        document.document_id for document in organizational_documents
+        str(document.document_id) for document in organizational_documents
     }
     requested_document_ids = {str(document_id) for document_id in payload.document_ids}
 
@@ -114,9 +114,31 @@ async def assess_compliance(
 )
 async def reassess_compliance(
     payload: ComplianceReassessmentRequest,
+    request: Request,
     orchestrator: ComplianceOrchestratorDependency,
 ) -> Assessment:
     """Reassess a requirement using new user responses and documents."""
+
+    organizational_documents = await asyncio.to_thread(
+        request.app.state.document_catalog.list_by_category,
+        DocumentCategory.ORGANIZATIONAL,
+    )
+
+    allowed_document_ids = {
+        str(document.document_id) for document in organizational_documents
+    }
+    requested_document_ids = {str(document_id) for document_id in payload.document_ids}
+
+    invalid_document_ids = requested_document_ids - allowed_document_ids
+
+    if invalid_document_ids:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Only organizational documents can be used as compliance "
+                f"evidence. Invalid document IDs: {sorted(invalid_document_ids)}"
+            ),
+        )
 
     try:
         return await orchestrator.reassess(
